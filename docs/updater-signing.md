@@ -27,7 +27,7 @@ The desktop app checks GitHub Releases for `latest.json` and installs signed upd
 
 ## Release workflow
 
-On `v*` tags, `.github/workflows/release.yml` builds NSIS + MSI with `createUpdaterArtifacts`, signs bundles using the secrets above, publishes a GitHub Release, uploads `.sig` files, and generates `latest.json` (`uploadUpdaterJson: true`, NSIS preferred).
+On `v*` tags, `.github/workflows/release.yml` builds NSIS + MSI with `createUpdaterArtifacts`, signs the updater manifest with the minisign secrets above, publishes a GitHub Release, uploads `.sig` files, and generates `latest.json` (`uploadUpdaterJson: true`, NSIS preferred). Authenticode for those Windows files is separate (Azure Artifact Signing on the `release` environment); see [releasing.md](./releasing.md).
 
 ## End-to-end test (after secrets are set)
 

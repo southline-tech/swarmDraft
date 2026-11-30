@@ -3,7 +3,16 @@
 Unsigned macOS disk images are built by the same Release workflow. See
 [macOS unsigned disk image](#macos-unsigned-disk-image) and [install-macos.md](./install-macos.md).
 
-**Authenticode / SmartScreen signing:** still deferred ([#196](https://github.com/southline-tech/swarmDraft/issues/196)). **Updater signing** uses Tauri minisign keys — see [updater-signing.md](./updater-signing.md).
+**Windows Authenticode** on a `v*` tag uses Azure Artifact Signing in
+[`.github/workflows/release.yml`](../.github/workflows/release.yml). The job selects GitHub
+Environment `release` and logs in with OIDC. The account is `swarmdraft-signing`, the certificate
+profile is `swarmdraft-public`, and the endpoint is `https://eus.codesigning.azure.net/`. Actions
+secrets are `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` (no client secret).
+**Updater signing** is separate: Tauri minisign keys — see [updater-signing.md](./updater-signing.md).
+Pull-request CI and local builds do not Authenticode-sign.
+
+Part of [#196](https://github.com/southline-tech/swarmDraft/issues/196). SmartScreen can still warn
+until the signature has reputation. Updater QA and the rest of that issue stay open.
 
 ## Version bump (before the release PR)
 
@@ -25,10 +34,11 @@ on Linux only.
    git push origin v0.1.0
    ```
 
-3. Watch **Release** workflow (`.github/workflows/release.yml`) on the tag. It builds signed
-   updater artifacts (NSIS + MSI) on `windows-latest`, publishes a GitHub Release with
-   `latest.json`, `.sig` files, and `SHA256SUMS.txt`. Requires `TAURI_SIGNING_PRIVATE_KEY*`
-   secrets — see [updater-signing.md](./updater-signing.md).
+3. Watch **Release** workflow (`.github/workflows/release.yml`) on the tag. The Windows job
+   Authenticode-signs the NSIS and MSI bundles, signs updater artifacts with the Tauri minisign
+   key, and publishes a GitHub Release with `latest.json`, `.sig` files, and `SHA256SUMS.txt`.
+   Requires `TAURI_SIGNING_PRIVATE_KEY*` and the three `AZURE_*` ID secrets — see
+   [updater-signing.md](./updater-signing.md).
 4. On a Windows test machine, install from the Release (`swarmDraft_<version>_x64-setup.exe`) and
    run [new-draft-checklist.md](./qa/new-draft-checklist.md) (New / import / switch / resume) before
    broader smoke-test and sharing with authors.
@@ -48,10 +58,11 @@ The job uploads the `.dmg` and `SHA256SUMS-macos.txt` as a workflow artifact nam
 `swarmdraft-macos-unsigned` (a fixed name, so a manual run from a branch still uploads). On a
 version tag the Windows job creates the GitHub release first; this job then attaches the disk
 image and does not create the release. A manual run skips the Windows job and still builds the
-disk image. The Windows job is unchanged: NSIS, MSI, updater artifacts, and `SHA256SUMS.txt`.
+disk image. The Windows job still publishes NSIS, MSI, updater artifacts, and `SHA256SUMS.txt`,
+and Authenticode-signs those Windows bundles on the tag.
 
 ## Out of scope on this track
 
-- Authenticode signing (SmartScreen)
+- SmartScreen reputation, updater QA, and the rest of [#196](https://github.com/southline-tech/swarmDraft/issues/196)
 - Pandoc bundling ([#186](https://github.com/southline-tech/swarmDraft/issues/186))
 - Arm-A-Rillo sign-off beyond [new-draft-checklist.md](./qa/new-draft-checklist.md)
