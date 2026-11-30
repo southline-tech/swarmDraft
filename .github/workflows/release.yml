@@ -1,8 +1,13 @@
 name: Release
 
 # Tag pushes build Windows (NSIS/MSI + updater) and an unsigned macOS DMG.
+# The Windows job Authenticode-signs with Azure Artifact Signing. That is separate
+# from the Tauri updater minisign key (TAURI_SIGNING_PRIVATE_KEY*). The job uses
+# GitHub Environment `release` so the OIDC subject matches the federated credential.
+# Secrets are IDs only: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID.
+# There is no client secret. Pull-request CI (ci.yml) and local builds do not sign.
 # workflow_dispatch builds the unsigned macOS DMG only — no Apple signing secrets.
-# PR CI stays on ubuntu-latest (ci.yml). macOS is not part of every pull request.
+# macOS is not part of every pull request.
 on:
   push:
     tags:
@@ -25,8 +30,15 @@ jobs:
   windows-installer:
     name: Windows signed installer and updater
     # Tag pushes only. A manual run is the unsigned macOS job below.
+    # Job permissions replace the workflow permissions, so contents: write stays
+    # here for the GitHub Release upload. id-token: write is the OIDC token for
+    # azure/login. Environment `release` is what the federated credential expects.
     if: github.event_name == 'push'
     runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -46,7 +58,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/check-version.mjs --tag ${{ github.ref_name }}
 
-      - name: Build NSIS and MSI (signed updater artifacts)
+      # .NET 10 runtime for Microsoft.ArtifactSigning.Client (the dlib's host).
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install SignTool and Artifact Signing dlib
+        id: authenticode
+        shell: pwsh
+        env:
+          ACS_CLIENT_VERSION: '1.0.151'
+          SDK_BUILDTOOLS_VERSION: '10.0.26100.7705'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/prepare-authenticode.ps1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build NSIS and MSI (Authenticode + updater signatures)
         uses: tauri-apps/tauri-action@v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -60,7 +94,9 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
-          args: --bundles nsis,msi
+          # Quoted so a temp path with spaces survives tauri-action's argv parse.
+          # The overlay sets bundle.windows.signCommand for this job only.
+          args: --bundles nsis,msi --config "${{ steps.authenticode.outputs.overlay }}"
 
       - name: SHA256 checksums
         shell: pwsh
