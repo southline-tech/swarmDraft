@@ -103,13 +103,15 @@ fn is_sharing_violation(e: &std::io::Error) -> bool {
 }
 
 fn rename_draft_tmp(from: &Path, to: &Path) -> Result<(), DraftFormatError> {
-    let mut delay = std::time::Duration::from_millis(20);
+    // Windows Defender / Explorer often hold the dest briefly after a prior pack.
+    // Retry longer than a single UI click so Restore succeeds on the first try.
+    let mut delay = std::time::Duration::from_millis(25);
     for attempt in 0.. {
         match fs::rename(from, to) {
             Ok(()) => return Ok(()),
-            Err(e) if attempt < 5 && is_sharing_violation(&e) => {
+            Err(e) if attempt < 10 && is_sharing_violation(&e) => {
                 std::thread::sleep(delay);
-                delay *= 2;
+                delay = std::cmp::min(delay * 2, std::time::Duration::from_millis(400));
             }
             Err(e) => return Err(e.into()),
         }

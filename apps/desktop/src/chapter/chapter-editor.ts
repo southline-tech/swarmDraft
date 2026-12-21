@@ -1,7 +1,12 @@
 import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocNode, Section } from '@swarmdraft/schema';
-import { firstLineText, reviewBlocksSplit, suggestSplitTitle } from '@swarmdraft/editor';
+import {
+  firstLineText,
+  looksLikeChapterHeading,
+  reviewBlocksSplit,
+  suggestSplitTitle,
+} from '@swarmdraft/editor';
 import { yDocToDoc } from '@swarmdraft/docx';
 import type * as Y from 'yjs';
 
@@ -30,6 +35,36 @@ export function blockIndexAt(doc: PMNode, pos: number): number {
 /** Caret path (Ctrl+Shift+Enter): the block that contains the selection. */
 export function splitBlockIndex(editor: Editor): number {
   return blockIndexAt(editor.state.doc, editor.state.selection.from);
+}
+
+/** True when `pos` is at or past the last content position inside `blockIndex`. */
+export function isAtEndOfBlock(doc: PMNode, blockIndex: number, pos: number): boolean {
+  if (blockIndex < 0 || blockIndex >= doc.childCount) return false;
+  let start = 0;
+  for (let i = 0; i < blockIndex; i++) start += doc.child(i).nodeSize;
+  const block = doc.child(blockIndex);
+  const contentEnd = start + block.nodeSize - 1;
+  return pos >= contentEnd;
+}
+
+/**
+ * Split index for a pointer event. Heading-like lines always split at that
+ * block (#383). A body paragraph splits *after* it so the clicked prose stays
+ * in the previous chapter and the new chapter gets a numbered title.
+ */
+export function splitBlockIndexFromPointer(
+  editor: Editor,
+  event: { clientX: number; clientY: number; target: EventTarget | null },
+): number | undefined {
+  if (editor.isDestroyed) return undefined;
+  const clicked = blockIndexFromPointer(editor, event);
+  if (clicked == null) return undefined;
+  const shown = editor.state.doc.toJSON() as DocNode;
+  const line = firstLineText(shown.content?.[clicked]);
+  if (looksLikeChapterHeading(line)) return clicked;
+  // Body: cut after this paragraph. `clicked + 1` past the last block disables
+  // Split ("Nothing to move into a new chapter").
+  return clicked + 1;
 }
 
 /**
@@ -97,7 +132,9 @@ export function splitPopoverDefaults(
   // previous paragraph's tail to this line.
   const block = shown.content?.[blockIndex] ?? yDocToDoc(ydoc).content?.[blockIndex];
   const line = firstLineText(block);
-  const { title, removeLineDefault } = suggestSplitTitle(line, chapterNumber);
+  // chapterNumber is the current chapter (1-based). The new chapter is next.
+  const newChapterNumber = Math.max(1, chapterNumber + 1);
+  const { title, removeLineDefault } = suggestSplitTitle(line, newChapterNumber);
   return { title, removeLine: removeLineDefault, blockIndex };
 }
 

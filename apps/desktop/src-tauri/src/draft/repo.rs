@@ -625,14 +625,6 @@ impl DraftRepo {
         if display.is_empty() {
             return Err(DraftRepoError::Invalid("milestone name is invalid".into()));
         }
-        let ref_segment = sanitize_tag_name(display);
-        let tag_name = format!("milestone/{ref_segment}");
-        let full_ref = format!("refs/tags/{tag_name}");
-        if self.repo.find_reference(&full_ref).is_ok() {
-            return Err(DraftRepoError::Invalid(
-                "a milestone with that name already exists".into(),
-            ));
-        }
         let commit = self.repo.find_commit(parse_oid(oid)?)?;
         let sig = placeholder_signature(tagger_name, "author@swarmdraft.local")?;
         let body = if message.trim().is_empty() {
@@ -640,9 +632,23 @@ impl DraftRepo {
         } else {
             message
         };
-        self.repo
-            .tag(&tag_name, commit.as_object(), &sig, body, false)?;
-        Ok(oid.to_string())
+        // If the display name is taken (same-second restore, or an older
+        // date-only name), keep restoring: append a short suffix instead of failing.
+        let mut label = display.to_string();
+        for attempt in 0..8 {
+            let ref_segment = sanitize_tag_name(&label);
+            let tag_name = format!("milestone/{ref_segment}");
+            let full_ref = format!("refs/tags/{tag_name}");
+            if self.repo.find_reference(&full_ref).is_err() {
+                self.repo
+                    .tag(&tag_name, commit.as_object(), &sig, body, false)?;
+                return Ok(oid.to_string());
+            }
+            label = format!("{display} · {}", attempt + 2);
+        }
+        Err(DraftRepoError::Invalid(
+            "a milestone with that name already exists".into(),
+        ))
     }
 
     pub fn delete_milestone_tag(&self, name: &str) -> Result<(), DraftRepoError> {

@@ -707,3 +707,143 @@ fn compare_marks_added_and_removed_paragraphs_with_hard_breaks() {
     assert!(!removed.text.contains("<!--"), "{}", removed.text);
     assert!(!added.text.contains("<!--"), "{}", added.text);
 }
+
+#[test]
+fn compare_lists_renamed_chapter_without_word_change() {
+    let (_dir, store) = temp_store();
+    let stored = store.create_blank_manuscript_with_progress(None).unwrap();
+    let m = stored.manuscript.clone();
+    let svc = DraftService::new(store.data_dir().to_path_buf(), "0.2.3".into());
+    link_draft(&store, &m.id, "history-compare-rename.draft");
+    let chapter = chapter(&stored);
+    set_chapter_plain(&store, &chapter.doc_id, "Same three words here");
+    let older = svc
+        .commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap()
+        .expect("older save");
+    let mut outline = outline_of(&store, &m.id);
+    for entry in &mut outline {
+        if entry.id == chapter.id {
+            entry.title = "Harbor dusk".into();
+        }
+    }
+    store.save_outline(&m.id, &outline).unwrap();
+    svc.commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap();
+
+    let cmp = svc.history_compare(&store, &m.id, &older, true).unwrap();
+    assert_eq!(cmp.total_words_then, cmp.total_words_now);
+    assert_eq!(cmp.sections.len(), 1, "sections: {:?}", cmp.sections);
+    let section = &cmp.sections[0];
+    assert_eq!(section.title, "Harbor dusk");
+    let body: String = section
+        .segments
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|seg| seg.text.as_str())
+        .collect();
+    assert!(body.contains("Renamed"), "expected rename note in {body}");
+}
+
+#[test]
+fn compare_lists_removed_chapter_and_drops_its_words() {
+    let (_dir, store) = temp_store();
+    let stored = store.create_blank_manuscript_with_progress(None).unwrap();
+    let m = stored.manuscript.clone();
+    let svc = DraftService::new(store.data_dir().to_path_buf(), "0.2.3".into());
+    link_draft(&store, &m.id, "history-compare-remove.draft");
+    let chapter = chapter(&stored);
+    set_paragraphs(&store, &chapter.doc_id, &["Keep me."]);
+    let mut outline = outline_of(&store, &m.id);
+    let second_id = "chapter-gone";
+    let second_doc = section_doc_id(&m.id, second_id);
+    outline.push(OutlineEntry {
+        id: second_id.into(),
+        parent_id: None,
+        kind: "chapter".into(),
+        title: "Chapter Two".into(),
+        doc_id: second_doc.clone(),
+    });
+    store.save_outline(&m.id, &outline).unwrap();
+    set_paragraphs(&store, &second_doc, &["Remove these words."]);
+    let older = svc
+        .commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap()
+        .expect("older save");
+
+    let outline = outline_of(&store, &m.id)
+        .into_iter()
+        .filter(|e| e.id != second_id)
+        .collect::<Vec<_>>();
+    store.save_outline(&m.id, &outline).unwrap();
+    svc.commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap();
+
+    let cmp = svc.history_compare(&store, &m.id, &older, true).unwrap();
+    assert!(
+        cmp.total_words_now < cmp.total_words_then,
+        "then {} now {}",
+        cmp.total_words_then,
+        cmp.total_words_now
+    );
+    let removed = cmp
+        .sections
+        .iter()
+        .find(|s| s.title == "Chapter Two" || s.section_id == second_id)
+        .expect("removed chapter listed");
+    let body: String = removed
+        .segments
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|seg| seg.text.as_str())
+        .collect();
+    assert!(
+        body.contains("Removed chapter") || body.contains("Remove these"),
+        "{body}"
+    );
+}
+
+#[test]
+fn restore_twice_same_day_creates_distinct_milestones() {
+    let (_dir, store) = temp_store();
+    let stored = store.create_blank_manuscript_with_progress(None).unwrap();
+    let m = stored.manuscript.clone();
+    let chapter = chapter(&stored);
+    let svc = DraftService::new(store.data_dir().to_path_buf(), "0.2.3".into());
+    link_draft(&store, &m.id, "history-restore-twice.draft");
+    set_chapter_plain(&store, &chapter.doc_id, "baseline");
+    let baseline = svc
+        .commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap()
+        .expect("baseline");
+    set_chapter_plain(&store, &chapter.doc_id, "later one");
+    svc.commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap();
+    let first = svc
+        .restore_version(&store, &m.id, &baseline, "Author", Some(0))
+        .unwrap();
+    set_chapter_plain(&store, &chapter.doc_id, "later two");
+    svc.commit_now(&store, &m.id, "Saved", "Author", "author@swarmdraft.local")
+        .unwrap();
+    let second = svc
+        .restore_version(&store, &m.id, &baseline, "Author", Some(0))
+        .unwrap();
+    assert_ne!(
+        first.milestone_name, second.milestone_name,
+        "milestones: {:?} {:?}",
+        first.milestone_name, second.milestone_name
+    );
+    let repo = DraftRepo::open_working(&svc.worktree_path(&m.id)).unwrap();
+    let tags = repo.list_milestone_tags().unwrap();
+    let before: Vec<_> = tags
+        .iter()
+        .filter(|t| t.name.starts_with("Before restoring"))
+        .collect();
+    assert!(
+        before.len() >= 2,
+        "expected two Before restoring tags, got {:?}",
+        tags
+    );
+}

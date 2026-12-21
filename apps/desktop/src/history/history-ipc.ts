@@ -261,17 +261,21 @@ export function mapHistoryCompare(raw: RawHistoryCompareResponse): DraftHistoryC
     timeUnix: raw.labelTimeUnix,
     wordCountThen: raw.totalWordsThen,
     wordCountNow: raw.totalWordsNow,
-    chapters: raw.sections.map((s) => ({
-      sectionId: s.sectionId,
-      title: s.title,
-      hasChanges: s.added > 0 || s.removed > 0,
-      segments:
-        s.segments?.map((seg) => ({
-          kind:
-            seg.segmentKind === 'add' || seg.segmentKind === 'remove' ? seg.segmentKind : 'same',
-          text: seg.text,
-        })) ?? undefined,
-    })),
+    chapters: raw.sections.map((s) => {
+      const segments = s.segments?.map((seg) => {
+        const kind: 'add' | 'remove' | 'same' =
+          seg.segmentKind === 'add' || seg.segmentKind === 'remove' ? seg.segmentKind : 'same';
+        return { kind, text: seg.text };
+      });
+      return {
+        sectionId: s.sectionId,
+        title: s.title,
+        // Structure-only changes (rename / empty add) still count so the list
+        // and compare body stay usable after a chapter split or outline edit.
+        hasChanges: s.added > 0 || s.removed > 0 || (segments?.length ?? 0) > 0,
+        segments,
+      };
+    }),
   };
 }
 

@@ -247,6 +247,25 @@ describe('Ctrl+S while changes are not saved yet (#336)', () => {
   });
 });
 
+describe('Save As switches to the new file', () => {
+  it('updates the window title and toast to the new .draft name', async () => {
+    const backend = await import('./backend');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const w = await openBook();
+    vi.mocked(backend.draftSaveAs).mockResolvedValueOnce('D:\\Books\\Pilot v2.draft');
+    keyOn(proseDom(w), { key: 's', ctrlKey: true, shiftKey: true });
+    await vi.waitFor(() => expect(backend.draftSaveAs).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(document.title).toContain('Pilot v2.draft');
+    await settle();
+    const toast = document.body.querySelector('[data-test="change-link-toast"]');
+    expect(toast?.textContent ?? '').toMatch(/Now saving to Pilot v2\.draft/);
+    w.unmount();
+    log.mockRestore();
+    vi.mocked(backend.draftSaveAs).mockReset().mockResolvedValue(null);
+  });
+});
+
 describe('Save As can be repeated (#336)', () => {
   it('run, cancel, run, success — a second press while the first is open is ignored', async () => {
     const backend = await import('./backend');

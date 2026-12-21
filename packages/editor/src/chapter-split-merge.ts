@@ -40,14 +40,34 @@ export function defaultRemoveTitleLine(line: string): boolean {
   return looksLikeChapterHeading(line);
 }
 
+/** Short title-like line (not a full prose sentence). */
+function looksLikeTitleLine(line: string): boolean {
+  const t = stripHeadingMarkup(line);
+  if (!t || t.length > 60) return false;
+  // Sentence-ending punctuation marks ordinary body prose.
+  if (/[.!?]$/.test(t)) return false;
+  return true;
+}
+
 export function suggestSplitTitle(
   line: string,
   chapterNumber: number,
   maxLen = 80,
 ): { title: string; removeLineDefault: boolean } {
   const stripped = stripHeadingMarkup(line).slice(0, maxLen);
-  const title = stripped || `Chapter ${chapterNumber}`;
-  return { title, removeLineDefault: defaultRemoveTitleLine(line) };
+  // Heading-like lines become the new chapter title and leave the body by default.
+  if (looksLikeChapterHeading(stripped)) {
+    return { title: stripped, removeLineDefault: true };
+  }
+  // Short title-like lines (e.g. Prologue) keep the text as the title.
+  if (looksLikeTitleLine(stripped)) {
+    return { title: stripped, removeLineDefault: false };
+  }
+  // Body prose never becomes the chapter name — use the numbered default.
+  return {
+    title: `Chapter ${chapterNumber}`,
+    removeLineDefault: false,
+  };
 }
 
 function blockHasText(block: BlockNode): boolean {

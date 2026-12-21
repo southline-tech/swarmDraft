@@ -73,8 +73,8 @@ import {
 } from './shells/context-menu';
 import SplitChapterPopover from './chapter/SplitChapterPopover.vue';
 import {
-  blockIndexFromPointer,
   splitBlockIndex,
+  splitBlockIndexFromPointer,
   splitDisabledAt,
   splitPopoverDefaults,
 } from './chapter/chapter-editor';
@@ -596,7 +596,8 @@ function openMenu(e: MouseEvent) {
     }
   }
   spellMenu.value = null;
-  const blockIndex = ed && !ed.isDestroyed ? blockIndexFromPointer(ed, e) : undefined;
+  // Body paragraphs split *after* the clicked line; headings still split at it.
+  const blockIndex = ed && !ed.isDestroyed ? splitBlockIndexFromPointer(ed, e) : undefined;
   menuAt.value = {
     x: Math.min(e.clientX, window.innerWidth - 280),
     y: Math.min(e.clientY, window.innerHeight - 300),

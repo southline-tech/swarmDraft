@@ -481,6 +481,11 @@ pub(crate) fn compare_versions(
         chapter_ids.push((section.id.clone(), title));
     }
 
+    let then_by_id: HashMap<String, &BookSection> =
+        then_sections.iter().map(|s| (s.id.clone(), s)).collect();
+    let now_by_id: HashMap<String, &BookSection> =
+        now_sections.iter().map(|s| (s.id.clone(), s)).collect();
+
     let mut total_then = 0usize;
     let mut total_now = 0usize;
     let mut sections_out = Vec::new();
@@ -492,20 +497,42 @@ pub(crate) fn compare_versions(
         let then_paras = paragraphs_of(&then_blocks);
         let now_paras = paragraphs_of(&now_blocks);
         let (added, removed) = word_delta(&plain_text(&then_paras), &plain_text(&now_paras));
-        if added == 0 && removed == 0 {
+        let then_title = then_by_id.get(&section_id).map(|s| s.title.as_str());
+        let now_title = now_by_id.get(&section_id).map(|s| s.title.as_str());
+        let only_then = then_title.is_some() && now_title.is_none();
+        let only_now = now_title.is_some() && then_title.is_none();
+        let renamed = matches!((then_title, now_title), (Some(a), Some(b)) if a != b);
+        // Keep chapters that changed in words *or* structure (add / remove / rename)
+        // so writers can inspect splits and outline edits, not only word counts.
+        if added == 0 && removed == 0 && !only_then && !only_now && !renamed {
             continue;
         }
-        let segments = if include_segments {
-            Some(diff_paragraphs(&then_paras, &now_paras))
+        let mut segments = if include_segments {
+            diff_paragraphs(&then_paras, &now_paras)
         } else {
-            None
+            Vec::new()
         };
+        if include_segments {
+            if only_now {
+                prepend_structure_note(&mut segments, &format!("Added chapter · {title}"));
+            } else if only_then {
+                prepend_structure_note(&mut segments, &format!("Removed chapter · {title}"));
+            } else if renamed {
+                let old = then_title.unwrap_or("Chapter");
+                let new = now_title.unwrap_or("Chapter");
+                prepend_structure_note(&mut segments, &format!("Renamed · {old} → {new}"));
+            }
+        }
         sections_out.push(HistoryCompareSection {
             section_id,
             title,
             added,
             removed,
-            segments,
+            segments: if include_segments {
+                Some(segments)
+            } else {
+                None
+            },
         });
     }
 
@@ -527,7 +554,13 @@ pub(crate) fn compare_versions(
 }
 
 pub(crate) fn before_restoring_milestone_name() -> String {
-    Local::now().format("Before restoring · %b %d").to_string()
+    // Include sub-second time so two restores in the same second still get unique tags.
+    let now = Local::now();
+    format!(
+        "Before restoring · {} · {:03}",
+        now.format("%b %d · %H:%M:%S"),
+        now.timestamp_subsec_millis()
+    )
 }
 
 pub(crate) fn restore_preview(
@@ -703,6 +736,25 @@ fn plain_text(paras: &[Para]) -> String {
         .map(|para| para.text.as_str())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn prepend_structure_note(segments: &mut Vec<HistoryCompareSegment>, note: &str) {
+    if !segments.is_empty() {
+        segments.insert(
+            0,
+            HistoryCompareSegment {
+                segment_kind: "gap".into(),
+                text: "\n\n".into(),
+            },
+        );
+    }
+    segments.insert(
+        0,
+        HistoryCompareSegment {
+            segment_kind: "same".into(),
+            text: note.to_string(),
+        },
+    );
 }
 
 /// Drop `<!-- block:id -->` markers so compare text is the book the author reads.
