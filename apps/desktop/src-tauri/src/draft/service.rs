@@ -1152,39 +1152,21 @@ impl DraftService {
         if !archive_path.is_file() {
             return Err("That file isn't a swarmDraft draft.".into());
         }
-        let id_preview = if let Some(existing) = store
-            .manuscript_id_for_draft_path(path)
-            .map_err(|e| e.to_string())?
-        {
-            existing
-        } else {
-            let unpacked = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let manifest =
-                format::unpack_draft(&archive_path, unpacked.path()).map_err(|e| e.to_string())?;
-            manifest.book_id
-        };
-        let preview_work = self.work_dir(&id_preview);
+        let unpacked = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let manifest =
+            format::unpack_draft(&archive_path, unpacked.path()).map_err(|e| e.to_string())?;
+        let id = manuscript_id_for_open(store, path, &manifest.book_id)?;
+        let preview_work = self.work_dir(&id);
         let against_file = compare_worktree_to_archive(&preview_work, &archive_path)?;
         if !force_discard_recovery && against_file == WorktreeVsFile::Newer {
             return Ok(Some(OpenDraftResult {
-                manuscript_id: id_preview.clone(),
+                manuscript_id: id.clone(),
                 recovery: Some(DraftRecoveryOffer {
-                    manuscript_id: id_preview,
+                    manuscript_id: id,
                     draft_path: path.to_string(),
                 }),
             }));
         }
-        let unpacked = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let manifest =
-            format::unpack_draft(&archive_path, unpacked.path()).map_err(|e| e.to_string())?;
-        let id = if let Some(existing) = store
-            .manuscript_id_for_draft_path(path)
-            .map_err(|e| e.to_string())?
-        {
-            existing
-        } else {
-            manifest.book_id.clone()
-        };
         if store.get_manuscript(&id).is_err() {
             store
                 .create_manuscript_with_id(&id, &manifest.title)
@@ -3025,6 +3007,48 @@ impl DraftService {
     }
 }
 
+/// True when two draft paths name the same file (Windows-tolerant).
+pub(crate) fn draft_paths_equal(a: &str, b: &str) -> bool {
+    let na = Path::new(a);
+    let nb = Path::new(b);
+    if na == nb {
+        return true;
+    }
+    let ca = std::fs::canonicalize(na).unwrap_or_else(|_| na.to_path_buf());
+    let cb = std::fs::canonicalize(nb).unwrap_or_else(|_| nb.to_path_buf());
+    if ca == cb {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        return ca
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&cb.to_string_lossy());
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Pick the manuscript id for opening `path`. If this book_id is already linked to a
+/// *different* file (Save As switched the live link), return a fresh id so the
+/// leftover file opens as its own book and does not steal the live Save As link.
+fn manuscript_id_for_open(store: &Store, path: &str, book_id: &str) -> Result<String, String> {
+    if let Some(existing) = store
+        .manuscript_id_for_draft_path(path)
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(existing);
+    }
+    if let Some(linked) = store.draft_file_path(book_id).map_err(|e| e.to_string())? {
+        if !draft_paths_equal(&linked, path) {
+            return Ok(crate::manuscripts::new_id());
+        }
+    }
+    Ok(book_id.to_string())
+}
+
 pub(crate) fn path_with_draft_extension(path: &str) -> String {
     let p = Path::new(path);
     let file_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -3305,6 +3329,12 @@ mod path_tests {
             path_with_draft_extension("/tmp/book.DRAFT"),
             "/tmp/book.DRAFT"
         );
+    }
+
+    #[test]
+    fn draft_paths_equal_matches_same_path() {
+        assert!(super::draft_paths_equal("/tmp/a.draft", "/tmp/a.draft"));
+        assert!(!super::draft_paths_equal("/tmp/a.draft", "/tmp/b.draft"));
     }
 }
 

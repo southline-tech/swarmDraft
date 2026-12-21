@@ -2,7 +2,7 @@
  * Right-click Split chapter uses the clicked paragraph (#383), not the caret
  * and not a text range that crosses into the next paragraph.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { undoDepth } from '@tiptap/pm/history';
 import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -14,6 +14,11 @@ import type { BlockNode, DocNode } from '@swarmdraft/schema';
 import ManuscriptEditor from '../ManuscriptEditor.vue';
 import { openSession, type ManuscriptSession } from '../manuscript-session';
 import { runChapterBreakBatch, runChapterSplit, scanSessionBreaks } from './chapter-app-handlers';
+
+afterEach(() => {
+  document.querySelector('[data-test="split-chapter-popover"]')?.remove();
+  document.querySelector('[data-test="editor-context-menu"]')?.remove();
+});
 
 const HEADING = '  Chapter 2  ';
 
@@ -223,14 +228,87 @@ describe('right-click split chapter (#383)', () => {
     w.unmount();
   });
 
-  it('suggests a clicked body paragraph exactly, with none of the next line', async () => {
-    const { w, editor } = await mountChapter(MIDDLE);
+  it('splits after a body paragraph onto a following heading', async () => {
+    const { w, editor, session } = await mountChapter(MIDDLE);
     selectAcross(editor, 2, 10, 3, 8);
+    // Right-click the body line; the cut is after it so that prose stays put.
+    // The next line is a heading, so the title and remove-line default follow it.
     await rightClickSplit(w, 'About a sentence.');
-    expect(titleInput().value).toBe('About a sentence.');
-    expect(titleInput().value).not.toContain('Chapter');
-    expect(titleInput().value).not.toContain('Paragraph three');
+    expect(titleInput().value).toBe('Chapter 2');
+    expect(titleInput().value).not.toContain('About a sentence');
+    expect(removeBox().checked).toBe(true);
+
+    await submitSplit();
+    const payload = w.emitted('split-chapter')?.[0]?.[0] as {
+      blockIndex: number;
+      title: string;
+      removeLine: boolean;
+    };
+    expect(payload.blockIndex).toBe(4);
+    expect(payload.title).toBe('Chapter 2');
+    expect(payload.removeLine).toBe(true);
+    await runChapterSplit(session, 'm', 'c1', payload, 'c1');
+    const [kept, created] = session.outline.value;
+    expect(rawParagraphs(session.sections.get(kept!.docId))).toEqual([
+      'Paragraph one.',
+      'Paragraph two.',
+      'Paragraph three.',
+      'About a sentence.',
+    ]);
+    expect(created?.title).toBe('Chapter 2');
+    expect(rawParagraphs(session.sections.get(created!.docId))).toEqual(['After the heading.']);
+    w.unmount();
+  });
+
+  it('keeps a body paragraph when splitting after it into following body text', async () => {
+    const texts = [
+      'Paragraph one.',
+      'Paragraph two.',
+      'Paragraph three.',
+      'About a sentence.',
+      'More body after the click.',
+    ];
+    const { w, session } = await mountChapter(texts);
+    await rightClickSplit(w, 'About a sentence.');
+    expect(titleInput().value).toBe('Chapter 2');
     expect(removeBox().checked).toBe(false);
+    await submitSplit();
+    const payload = w.emitted('split-chapter')?.[0]?.[0] as {
+      blockIndex: number;
+      title: string;
+      removeLine: boolean;
+    };
+    expect(payload).toEqual({
+      blockIndex: 4,
+      title: 'Chapter 2',
+      removeLine: false,
+    });
+    await runChapterSplit(session, 'm', 'c1', payload, 'c1');
+    const [kept, created] = session.outline.value;
+    expect(rawParagraphs(session.sections.get(kept!.docId))).toEqual([
+      'Paragraph one.',
+      'Paragraph two.',
+      'Paragraph three.',
+      'About a sentence.',
+    ]);
+    expect(created?.title).toBe('Chapter 2');
+    expect(rawParagraphs(session.sections.get(created!.docId))).toEqual([
+      'More body after the click.',
+    ]);
+    w.unmount();
+  });
+
+  it('disables Split when a body click is on the last paragraph', async () => {
+    const texts = ['Paragraph one.', 'Paragraph two.', 'Last body paragraph.'];
+    const { w } = await mountChapter(texts);
+    await paragraphEl(w, 'Last body paragraph.').trigger('contextmenu', {
+      clientX: 20,
+      clientY: 16,
+    });
+    await flushPromises();
+    const item = w.get('[data-test="ctx-split_chapter"]');
+    expect(item.attributes('aria-disabled')).toBe('true');
+    expect(item.text()).toContain('Nothing to move into a new chapter');
     w.unmount();
   });
 
@@ -304,7 +382,7 @@ describe('right-click split chapter (#383)', () => {
     w.unmount();
   });
 
-  it('keyboard split still uses the caret paragraph', async () => {
+  it('keyboard split still uses the caret paragraph with a numbered title', async () => {
     const { w, editor } = await mountChapter(MIDDLE);
     selectAcross(editor, 3, 0, 3, 0);
     expect(editor.state.selection.$from.index(0)).toBe(3);
@@ -312,7 +390,8 @@ describe('right-click split chapter (#383)', () => {
       new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey: true, bubbles: true }),
     );
     await flushPromises();
-    expect(titleInput().value).toBe('About a sentence.');
+    // Caret stays on the body line; title is Chapter N, not the prose.
+    expect(titleInput().value).toBe('Chapter 2');
     expect(removeBox().checked).toBe(false);
     w.unmount();
   });

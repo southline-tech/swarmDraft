@@ -230,6 +230,14 @@ function toggleBot(row: HistoryFeedRow) {
 
 async function startCompare(row: HistoryFeedRow) {
   if (!props.manuscriptId || row.kind === 'current') return;
+  try {
+    // Flush outline/text into git so "now" includes chapter splits and renames.
+    await props.beforeRestore?.();
+  } catch (e) {
+    console.error('Compare prepare failed', e);
+    error.value = "Couldn't prepare compare. Try again.";
+    return;
+  }
   compareOid.value = row.oid;
   compareLabel.value = `${row.actorName} · ${formatRestoreTitleWhen(row.timeUnix)}`;
   const data = await draftHistoryCompare(props.manuscriptId, row.oid);

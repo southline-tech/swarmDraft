@@ -1367,6 +1367,11 @@ async function onMenuSave() {
 /** Second Save As while the picker or write is in flight is ignored; always cleared in `finally`. */
 let saveAsBusy = false;
 
+function draftFileLabel(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/');
+  return parts[parts.length - 1] || path;
+}
+
 async function onMenuSaveAs() {
   if (!session.value || !isTauri()) return;
   if (saveAsBusy) return;
@@ -1380,6 +1385,11 @@ async function onMenuSaveAs() {
       draftFileBehind.value = false;
       saveCopyRelinkOffer.value = false;
       await refreshDraftRows();
+      // Stay on this book, but the linked file is now the Save As copy.
+      const label = draftFileLabel(path);
+      const book = session.value.title || PRODUCT_NAME;
+      syncWindowTitle(`${book} — ${label}`);
+      showLinkToast(`Now saving to ${label}`, 'check');
     }
   } catch (e) {
     console.error('Save As failed', e);
@@ -1807,7 +1817,10 @@ async function onHistoryBeforeRestore() {
   if (!session.value) return;
   try {
     await session.value.flush();
-    await draftSave(session.value.id, 'Saved before restore');
+    // Checkpoint into git without packing the `.draft` file. Restore packs once
+    // at the end — a second pack on Windows often hit a sharing violation right
+    // after Save, so the first Restore failed and the immediate retry worked.
+    await draftCheckpoint(session.value.id, 'Saved before restore', true);
   } catch (e) {
     console.error('Pre-restore save failed', e);
     throw e;

@@ -15,8 +15,22 @@ function sampleOutline(): Section[] {
 
 describe('chapter split/merge (#304)', () => {
   it('suggests title from first line', () => {
-    expect(suggestSplitTitle('Chapter 12', 3).title).toBe('Chapter 12');
-    expect(suggestSplitTitle('', 3).title).toBe('Chapter 3');
+    expect(suggestSplitTitle('Chapter 12', 3)).toEqual({
+      title: 'Chapter 12',
+      removeLineDefault: true,
+    });
+    expect(suggestSplitTitle('', 3)).toEqual({
+      title: 'Chapter 3',
+      removeLineDefault: false,
+    });
+    expect(suggestSplitTitle('About a sentence.', 2)).toEqual({
+      title: 'Chapter 2',
+      removeLineDefault: false,
+    });
+    expect(suggestSplitTitle('Prologue', 2)).toEqual({
+      title: 'Prologue',
+      removeLineDefault: false,
+    });
   });
 
   it('plans split outline after current chapter', () => {

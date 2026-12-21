@@ -201,6 +201,7 @@ pub fn sync_store_to_worktree(
             }
         }
     }
+    let mut keep_chapter_files: HashSet<String> = HashSet::new();
     for section in &sections {
         if section.kind != "chapter" {
             continue;
@@ -215,17 +216,51 @@ pub fn sync_store_to_worktree(
             .transact()
             .encode_state_as_update_v1(&StateVector::default());
         let file_key = &section.id;
+        keep_chapter_files.insert(file_key.clone());
         fs::write(worktree.join("yjs").join(format!("{file_key}.bin")), state)?;
         let blocks = decode(&doc);
         let md = content::markdown(&blocks);
         fs::write(worktree.join("chapters").join(format!("{file_key}.md")), md)?;
     }
+    // Drop chapter files that are no longer in the outline so History compare
+    // does not treat a removed chapter as still present on HEAD.
+    prune_chapter_files(worktree, "yjs", "bin", &keep_chapter_files)?;
+    prune_chapter_files(worktree, "chapters", "md", &keep_chapter_files)?;
 
     sync_notes(store, manuscript_id, worktree)?;
     sync_comments(store, manuscript_id, worktree, &omit.comment_ids)?;
     // Bot suggestion rows stay off `main` until the branch merges, decided or not.
     changes::write_change_index(store, manuscript_id, worktree, &pending_change_ids)?;
     Ok(discovered)
+}
+
+fn prune_chapter_files(
+    worktree: &Path,
+    dir_name: &str,
+    extension: &str,
+    keep: &HashSet<String>,
+) -> Result<(), DraftRepoError> {
+    let dir = worktree.join(dir_name);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(());
+    };
+    let suffix = format!(".{extension}");
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.ends_with(&suffix) {
+            continue;
+        }
+        let id = name.trim_end_matches(&suffix);
+        if !keep.contains(id) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Utf-16 offsets, in the text that stays, where an open insert was removed.
